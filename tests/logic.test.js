@@ -425,3 +425,19 @@ test('"1 v 2" in Swiss pairs the list in round one', () => {
   assert.deepEqual(r.matches.map(m => `${L.playerName(t, m.a)}-${L.playerName(t, m.b)}`), ['P1-P2', 'P3-P4', 'P5-P6']);
   assert.deepEqual(r.byes.map(id => L.playerName(t, id)), ['P7']);
 });
+
+test('"1 v 2" in a league and in groups: round one follows the list', () => {
+  const r1 = t => t.rounds[0].matches.map(m => `${L.playerName(t, m.a)}-${L.playerName(t, m.b)}`);
+  for (const n of [4, 7, 8, 10]) {
+    const t = L.createTournament({ name: 'x', format: 'league', names: names(n), settings: { seeding: 'pairs' } });
+    assert.deepEqual(r1(t), Array.from({ length: Math.floor(n / 2) }, (_, k) => `P${2 * k + 1}-P${2 * k + 2}`));
+    assert.equal(new Set(L.stageMatches(t).map(key)).size, n * (n - 1) / 2, 'everyone still meets once');
+    playAll(t);
+    assert.equal(L.phase(t), 'done');
+  }
+  const g = L.createTournament({ name: 'x', format: 'groups', names: names(8), settings: { seeding: 'pairs', groupCount: 2, advance: 2 } });
+  assert.deepEqual(r1(g), ['P1-P2', 'P3-P4', 'P5-P6', 'P7-P8']);
+  assert.deepEqual(g.groups.map(x => x.players.length), [4, 4]);
+  playAll(g);
+  assert.equal(L.phase(g), 'done');
+});

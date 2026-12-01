@@ -5,7 +5,7 @@ import { encode, decode, isTournament, summaryText } from './share.js';
 import * as Live from './live.js';
 import { renderCard } from './card.js';
 
-const VERSION = '2.5.0';
+const VERSION = '2.5.1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = x => Math.round(x * 100) + '%';
@@ -337,7 +337,7 @@ function draftSettings() {
   s.advance = Math.min(Math.max(1, d.advance), Math.max(1, Math.min(...L.groupSizes(Math.max(n, 4), s.groupCount))));
   s.swissRounds = d.swissAuto ? L.recommendedSwissRounds(Math.max(n, 2)) : Math.min(Math.max(1, d.swissRounds), Math.max(1, n - 1));
   s.playoffSize = [8, 4, 2, 0].find(x => x <= d.playoffSize && x <= Math.max(n, 2));
-  if (d.format === 'swiss' && s.seeding === 'list') s.seeding = 'random'; // Swiss has no seeding, only 1 v 2 or a draw
+  if (!L.isBracketFormat(d.format) && s.seeding === 'list') s.seeding = 'random'; // only brackets seed; the rest is 1 v 2 or a draw
   return s;
 }
 const effective = field => (field in L.DEFAULT_SETTINGS ? draftSettings()[field] : draft[field]);
@@ -357,7 +357,7 @@ const draftSeg = (field, opts, num = false) => segBtns(opts, effective(field), v
 const draftSwitch = (field, label) => switchBtn(draft[field], `data-act="toggleDraft" data-field="${field}"`, label);
 
 /** The order of the names matters when the draw follows the list. */
-const orderMatters = () => effective('seeding') !== 'random' && (L.isBracketFormat(draft.format) || (draft.format === 'swiss' && effective('seeding') === 'pairs'));
+const orderMatters = () => effective('seeding') !== 'random';
 
 function pRow(name, i) {
   const up = orderMatters() && i > 0 ? `<button type="button" class="iconbtn" data-act="movePlayer" data-i="${i}" aria-label="${tr('moveUp')}" title="${tr('moveUp')}">${ICON.up}</button>` : '';
@@ -393,17 +393,18 @@ function formatOptions() {
   const legs = `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('legs')}</span>${draftSeg('legs', [[1, tr('legs1')], [2, tr('legs2')]], true)}</div></div>`;
   const playoff = `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('playoff')}</span>${draftSeg('playoffSize', playoffOpts, true)}</div></div>`;
   let rows;
-  if (d.format === 'league') rows = legs + playoff;
+  // League, groups and Swiss: round one by draw or 1 v 2, 3 v 4 …
+  const pairSeg = hint => `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['pairs', tr('seedPairs')]])}
+      <span class="t-xs ink-3">${tr(effective('seeding') === 'pairs' ? hint : 'seedRandomHint')}</span></div></div>`;
+  if (d.format === 'league') rows = legs + playoff + pairSeg('seedPairsRrHint');
   else if (d.format === 'groups') {
     const es = draftSettings();
     const sizes = L.groupSizes(Math.max(n, 4), es.groupCount);
     rows = optRow(tr('groupCount'), tr('groupsHint', { sizes: sizes.join(' + '), p: es.groupCount * es.advance }), draftStepper('groupCount', tr('groupCount'))) +
-      optRow(tr('advance'), '', draftStepper('advance', tr('advance'))) + legs;
+      optRow(tr('advance'), '', draftStepper('advance', tr('advance'))) + legs + pairSeg('seedPairsGroupsHint');
   } else if (d.format === 'swiss') {
     const rec = L.recommendedSwissRounds(Math.max(n, 2));
-    rows = optRow(tr('swissRounds'), `${tr('recommended')}: ${rec} · ${tr('swissHint')}`, draftStepper('swissRounds', tr('swissRounds'))) + playoff +
-      `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['pairs', tr('seedPairs')]])}
-      <span class="t-xs ink-3">${tr(effective('seeding') === 'pairs' ? 'seedPairsSwissHint' : 'seedRandomHint')}</span></div></div>`;
+    rows = optRow(tr('swissRounds'), `${tr('recommended')}: ${rec} · ${tr('swissHint')}`, draftStepper('swissRounds', tr('swissRounds'))) + playoff + pairSeg('seedPairsSwissHint');
   } else {
     rows = `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['list', tr('seedList')], ['pairs', tr('seedPairs')]])}
       <span class="t-xs ink-3">${tr({ list: 'seedListHint', pairs: 'seedPairsHint' }[effective('seeding')] || 'seedRandomHint')}</span></div></div>`;
@@ -502,9 +503,12 @@ function updateSummary(structure = false) {
 
 /** Who meets whom in round one, when that follows the list rather than a draw. */
 function firstRoundPreview(names, s) {
+  if (s.seeding === 'random') return '';
   const bracket = L.isBracketFormat(draft.format);
-  if (s.seeding === 'random' || !(bracket || (draft.format === 'swiss' && s.seeding === 'pairs'))) return '';
-  const r = bracket ? { matches: L.makeBracket(names, { pairs: s.seeding === 'pairs' }).rounds[0], byes: [] } : L.swissRound(names);
+  const r = bracket ? { matches: L.makeBracket(names, { pairs: s.seeding === 'pairs' }).rounds[0], byes: [] }
+    : draft.format === 'swiss' ? L.swissRound(names)
+    : draft.format === 'league' ? L.roundRobin(names, { inOrder: true })[0]
+    : L.groupStage(names, s.groupCount, 1, true).rounds[0];
   const games = r.matches.filter(m => m.b !== L.BYE).map(m => `<li>${esc(m.a)} <span class="ink-3">–</span> ${esc(m.b)}</li>`);
   const free = [...r.byes, ...r.matches.filter(m => m.b === L.BYE).map(m => m.a)].map(x => `<li>${esc(x)} <span class="ink-3">${tr('bye').toLowerCase()}</span></li>`);
   return `<div class="preview"><span class="t-over">${tr('firstRound')}</span><ul>${games.join('')}${free.join('')}</ul></div>`;

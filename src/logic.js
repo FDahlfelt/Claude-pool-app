@@ -77,12 +77,16 @@ export function ballsLeft(m) {
 
 // ---------- Schedules ----------
 
-/** Round robin via the circle method. Odd player counts get one bye per round. */
-export function roundRobin(ids, { legs = 1, extra } = {}) {
-  const list = shuffle(ids);
+/**
+ * Round robin via the circle method. Odd player counts get one bye per round.
+ * `inOrder`: round one follows the list, 1 v 2, 3 v 4 … (the last player sits out when odd).
+ */
+export function roundRobin(ids, { legs = 1, extra, inOrder = false } = {}) {
+  const list = inOrder ? ids.slice() : shuffle(ids);
   if (list.length % 2) list.push(null);
   const n = list.length;
-  let arr = list.slice();
+  // The circle pairs position i with n-1-i, so pair k of the list goes to positions k and n-1-k.
+  let arr = inOrder ? list.map((_, p) => (p < n / 2 ? list[2 * p] : list[2 * (n - 1 - p) + 1])) : list.slice();
   const rounds = [];
   for (let r = 0; r < n - 1; r++) {
     const matches = [], byes = [];
@@ -92,7 +96,7 @@ export function roundRobin(ids, { legs = 1, extra } = {}) {
       if (r % 2 === 1) [a, b] = [b, a];
       matches.push(mkMatch(a, b, extra));
     }
-    rounds.push({ matches: shuffle(matches), byes });
+    rounds.push({ matches: inOrder && r === 0 ? matches : shuffle(matches), byes });
     arr = [arr[0], arr[n - 1], ...arr.slice(1, n - 1)];
   }
   if (legs < 2) return rounds;
@@ -103,16 +107,31 @@ export function roundRobin(ids, { legs = 1, extra } = {}) {
 export const groupSizes = (n, g) => Array.from({ length: g }, (_, i) => Math.floor(n / g) + (i < n % g ? 1 : 0));
 
 /** Groups played side by side: round i holds round i of every group. */
-export function groupStage(ids, count, legs = 1) {
-  const list = shuffle(ids);
+export function groupStage(ids, count, legs = 1, inOrder = false) {
   const groups = Array.from({ length: count }, (_, i) => ({ name: String.fromCharCode(65 + i), players: [] }));
-  list.forEach((id, i) => groups[i % count].players.push(id));
-  const scheds = groups.map(g => roundRobin(g.players, { legs, extra: { group: g.name } }));
+  if (inOrder) {
+    // Keep 1 & 2, 3 & 4 … together in a group, so they meet in round one; pairs go round the groups.
+    const room = groupSizes(ids.length, count);
+    const singles = [];
+    let g = 0;
+    for (let k = 0; k + 1 < ids.length; k += 2) {
+      const i = Array.from({ length: count }, (_, j) => (g + j) % count).find(j => room[j] >= 2);
+      if (i === undefined) { singles.push(ids[k], ids[k + 1]); continue; }
+      groups[i].players.push(ids[k], ids[k + 1]); room[i] -= 2; g = (i + 1) % count;
+    }
+    if (ids.length % 2) singles.push(ids[ids.length - 1]);
+    for (const id of singles) { const i = room.findIndex(r => r > 0); groups[i].players.push(id); room[i]--; }
+    groups.forEach(gr => gr.players.sort((a, b) => ids.indexOf(a) - ids.indexOf(b)));
+  } else {
+    shuffle(ids).forEach((id, i) => groups[i % count].players.push(id));
+  }
+  const scheds = groups.map(gr => roundRobin(gr.players, { legs, extra: { group: gr.name }, inOrder }));
   const n = Math.max(...scheds.map(s => s.length));
   const rounds = Array.from({ length: n }, (_, i) => ({
     matches: scheds.flatMap(s => s[i]?.matches ?? []),
     byes: scheds.flatMap(s => s[i]?.byes ?? []),
   }));
+  if (inOrder) rounds[0].matches.sort((x, y) => ids.indexOf(x.a) - ids.indexOf(y.a));
   return { groups, rounds };
 }
 
@@ -399,8 +418,8 @@ export function createTournament({ name, format, game = '8ball', names, settings
     rounds: [], groups: null, bracket: null,
     createdAt: Date.now(), updatedAt: Date.now(),
   };
-  if (format === 'league') t.rounds = roundRobin(ids, { legs: s.legs });
-  else if (format === 'groups') Object.assign(t, groupStage(ids, s.groupCount, s.legs));
+  if (format === 'league') t.rounds = roundRobin(ids, { legs: s.legs, inOrder: s.seeding === 'pairs' });
+  else if (format === 'groups') Object.assign(t, groupStage(ids, s.groupCount, s.legs, s.seeding === 'pairs'));
   else if (format === 'swiss') t.rounds = [swissRound(s.seeding === 'pairs' ? ids : shuffle(ids))];
   else {
     const seeds = s.seeding === 'random' ? shuffle(ids) : ids, pairs = s.seeding === 'pairs';
