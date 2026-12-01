@@ -401,3 +401,27 @@ test('Swiss uses as few rematches as possible when one is unavoidable', () => {
   const again = r.matches.filter(m => played.has([m.a, m.b].sort().join('|'))).length;
   assert.equal(again, 1);
 });
+
+test('"1 v 2" draw plays the list in pairs, byes to the last players', () => {
+  const first = n => {
+    const t = L.createTournament({ name: 'x', format: 'knockout', names: names(n), settings: { seeding: 'pairs' } });
+    return t.bracket.rounds[0].map(m => [L.playerName(t, m.a), m.b === L.BYE ? 'bye' : L.playerName(t, m.b)].join('-'));
+  };
+  assert.deepEqual(first(8), ['P1-P2', 'P3-P4', 'P5-P6', 'P7-P8']);
+  assert.deepEqual(first(7), ['P1-P2', 'P3-P4', 'P5-P6', 'P7-bye']);
+  assert.deepEqual(first(6), ['P1-P2', 'P3-P4', 'P5-bye', 'P6-bye']);
+  assert.deepEqual(first(5), ['P1-P2', 'P3-bye', 'P4-bye', 'P5-bye']);
+  for (const n of [3, 5, 6, 7, 9, 12]) for (const format of ['knockout', 'double']) {
+    const t = L.createTournament({ name: 'x', format, names: names(n), settings: { seeding: 'pairs' } });
+    assert.ok(t.bracket.rounds[0].every(m => m.a !== L.BYE), `${format} ${n}: no bye v bye`);
+    playAll(t);
+    assert.equal(L.phase(t), 'done', `${format} ${n} finishes`);
+  }
+});
+
+test('"1 v 2" in Swiss pairs the list in round one', () => {
+  const t = L.createTournament({ name: 'x', format: 'swiss', names: names(7), settings: { seeding: 'pairs', swissRounds: 3 } });
+  const r = t.rounds[0];
+  assert.deepEqual(r.matches.map(m => `${L.playerName(t, m.a)}-${L.playerName(t, m.b)}`), ['P1-P2', 'P3-P4', 'P5-P6']);
+  assert.deepEqual(r.byes.map(id => L.playerName(t, id)), ['P7']);
+});

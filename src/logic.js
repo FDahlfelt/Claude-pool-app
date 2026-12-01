@@ -23,7 +23,7 @@ export const DEFAULT_SETTINGS = {
   bronze: true,
   tables: 1,
   breakRule: 'alternate', // or 'winner'
-  seeding: 'random',      // knockout: 'random' or 'list'
+  seeding: 'random',      // knockout: 'random', 'list' (seeded) or 'pairs' (1 v 2, 3 v 4 …)
   gfReset: true,          // double knockout: a second grand final if the losers' side wins the first
   ballCount: true,        // record the loser's balls left after each frame, used as a tiebreaker
 };
@@ -160,16 +160,25 @@ export function seedOrder(size) {
   return o;
 }
 
-/** Single elimination from a seed list (best first). Missing seeds become byes for the top seeds. */
-export function makeBracket(seeds, { bronze = false, labels = [] } = {}) {
+/**
+ * Single elimination from a seed list (best first). Missing seeds become byes for the top seeds.
+ * With `pairs` the list is played in order instead: 1 v 2, 3 v 4 …, and the last players get the byes.
+ */
+export function makeBracket(seeds, { bronze = false, labels = [], pairs = false } = {}) {
   let size = 2;
   while (size < seeds.length) size *= 2;
-  const order = seedOrder(size);
   const first = [];
-  for (let i = 0; i < size; i += 2) {
-    let s1 = order[i], s2 = order[i + 1];
-    if (s1 > seeds.length) [s1, s2] = [s2, s1];
-    first.push(mkMatch(seeds[s1 - 1], s2 <= seeds.length ? seeds[s2 - 1] : BYE));
+  if (pairs) {
+    const real = seeds.length - size / 2; // matches needed so the next round is full
+    for (let i = 0; i < real; i++) first.push(mkMatch(seeds[2 * i], seeds[2 * i + 1]));
+    for (const s of seeds.slice(2 * real)) first.push(mkMatch(s, BYE));
+  } else {
+    const order = seedOrder(size);
+    for (let i = 0; i < size; i += 2) {
+      let s1 = order[i], s2 = order[i + 1];
+      if (s1 > seeds.length) [s1, s2] = [s2, s1];
+      first.push(mkMatch(seeds[s1 - 1], s2 <= seeds.length ? seeds[s2 - 1] : BYE));
+    }
   }
   const rounds = [first];
   for (let n = size / 4; n >= 1; n /= 2) rounds.push(Array.from({ length: n }, () => mkMatch(null, null)));
@@ -237,8 +246,8 @@ function syncDouble(br, fill) {
 }
 
 /** Double elimination: a normal bracket (winners' side) plus a losers' side and a grand final. */
-export function makeDouble(seeds, { reset = true, labels = [] } = {}) {
-  const br = makeBracket(seeds, { bronze: false, labels });
+export function makeDouble(seeds, { reset = true, labels = [], pairs = false } = {}) {
+  const br = makeBracket(seeds, { bronze: false, labels, pairs });
   const k = br.rounds.length, size = 2 ** k;
   const lower = [];
   // Round 1: losers of the winners' first round play each other.
@@ -392,9 +401,11 @@ export function createTournament({ name, format, game = '8ball', names, settings
   };
   if (format === 'league') t.rounds = roundRobin(ids, { legs: s.legs });
   else if (format === 'groups') Object.assign(t, groupStage(ids, s.groupCount, s.legs));
-  else if (format === 'swiss') t.rounds = [swissRound(shuffle(ids))];
-  else if (format === 'double') t.bracket = makeDouble(s.seeding === 'list' ? ids : shuffle(ids), { reset: s.gfReset });
-  else t.bracket = makeBracket(s.seeding === 'list' ? ids : shuffle(ids), { bronze: s.bronze });
+  else if (format === 'swiss') t.rounds = [swissRound(s.seeding === 'pairs' ? ids : shuffle(ids))];
+  else {
+    const seeds = s.seeding === 'random' ? shuffle(ids) : ids, pairs = s.seeding === 'pairs';
+    t.bracket = format === 'double' ? makeDouble(seeds, { reset: s.gfReset, pairs }) : makeBracket(seeds, { bronze: s.bronze, pairs });
+  }
   return t;
 }
 

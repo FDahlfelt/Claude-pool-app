@@ -5,7 +5,7 @@ import { encode, decode, isTournament, summaryText } from './share.js';
 import * as Live from './live.js';
 import { renderCard } from './card.js';
 
-const VERSION = '2.4.2';
+const VERSION = '2.5.0';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = x => Math.round(x * 100) + '%';
@@ -37,6 +37,7 @@ const ICON = {
   close: ic('<path d="M18 6L6 18M6 6l12 12"/>'),
   bolt: ic('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>', 's'),
   chev: ic('<path d="M9 18l6-6-6-6"/>', 's'),
+  up: ic('<path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>'),
   shuffle: ic('<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>', 's'),
   list: ic('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', 's'),
 };
@@ -336,6 +337,7 @@ function draftSettings() {
   s.advance = Math.min(Math.max(1, d.advance), Math.max(1, Math.min(...L.groupSizes(Math.max(n, 4), s.groupCount))));
   s.swissRounds = d.swissAuto ? L.recommendedSwissRounds(Math.max(n, 2)) : Math.min(Math.max(1, d.swissRounds), Math.max(1, n - 1));
   s.playoffSize = [8, 4, 2, 0].find(x => x <= d.playoffSize && x <= Math.max(n, 2));
+  if (d.format === 'swiss' && s.seeding === 'list') s.seeding = 'random'; // Swiss has no seeding, only 1 v 2 or a draw
   return s;
 }
 const effective = field => (field in L.DEFAULT_SETTINGS ? draftSettings()[field] : draft[field]);
@@ -354,9 +356,13 @@ const draftStepper = (field, label, fmt) => stepper(effective(field), d => `data
 const draftSeg = (field, opts, num = false) => segBtns(opts, effective(field), v => `data-act="setDraft" data-field="${field}" data-value="${v}" ${num ? 'data-num="1"' : ''}`);
 const draftSwitch = (field, label) => switchBtn(draft[field], `data-act="toggleDraft" data-field="${field}"`, label);
 
+/** The order of the names matters when the draw follows the list. */
+const orderMatters = () => effective('seeding') !== 'random' && (L.isBracketFormat(draft.format) || (draft.format === 'swiss' && effective('seeding') === 'pairs'));
+
 function pRow(name, i) {
+  const up = orderMatters() && i > 0 ? `<button type="button" class="iconbtn" data-act="movePlayer" data-i="${i}" aria-label="${tr('moveUp')}" title="${tr('moveUp')}">${ICON.up}</button>` : '';
   return `<div class="field">${ballEl(idxBall(i), 26)}
-    <input id="p-${i}" data-pi="${i}" value="${esc(name)}" placeholder="${tr('playerN', { n: i + 1 })}" autocomplete="off" enterkeyhint="next" maxlength="30" aria-label="${tr('playerN', { n: i + 1 })}">
+    <input id="p-${i}" data-pi="${i}" value="${esc(name)}" placeholder="${tr('playerN', { n: i + 1 })}" autocomplete="off" enterkeyhint="next" maxlength="30" aria-label="${tr('playerN', { n: i + 1 })}">${up}
     <button type="button" class="iconbtn danger" data-act="rmPlayer" data-i="${i}" aria-label="${tr('remove')}">${ICON.close}</button></div>`;
 }
 
@@ -395,10 +401,12 @@ function formatOptions() {
       optRow(tr('advance'), '', draftStepper('advance', tr('advance'))) + legs;
   } else if (d.format === 'swiss') {
     const rec = L.recommendedSwissRounds(Math.max(n, 2));
-    rows = optRow(tr('swissRounds'), `${tr('recommended')}: ${rec} · ${tr('swissHint')}`, draftStepper('swissRounds', tr('swissRounds'))) + playoff;
+    rows = optRow(tr('swissRounds'), `${tr('recommended')}: ${rec} · ${tr('swissHint')}`, draftStepper('swissRounds', tr('swissRounds'))) + playoff +
+      `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['pairs', tr('seedPairs')]])}
+      <span class="t-xs ink-3">${tr(effective('seeding') === 'pairs' ? 'seedPairsSwissHint' : 'seedRandomHint')}</span></div></div>`;
   } else {
-    rows = `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['list', tr('seedList')]])}
-      <span class="t-xs ink-3">${tr(d.seeding === 'list' ? 'seedListHint' : 'seedRandomHint')}</span></div></div>`;
+    rows = `<div class="list-row"><div class="stack grow" style="gap:8px"><span class="t-body">${tr('seeding')}</span>${draftSeg('seeding', [['random', tr('seedRandom')], ['list', tr('seedList')], ['pairs', tr('seedPairs')]])}
+      <span class="t-xs ink-3">${tr({ list: 'seedListHint', pairs: 'seedPairsHint' }[effective('seeding')] || 'seedRandomHint')}</span></div></div>`;
     if (d.format === 'double') rows += optRow(tr('gfReset'), tr('gfResetHint'), draftSwitch('gfReset', tr('gfReset')));
   }
   return `<div class="card">${rows}</div>`;
@@ -485,11 +493,21 @@ function updateSummary(structure = false) {
     if (p.playoff) parts.push(tr(draft.format === 'double' ? (draft.gfReset ? 'sumDouble' : 'sumKo') : draft.format === 'knockout' ? 'sumKo' : 'sumPlayoff', { n: p.playoff }));
     html = `<span class="t-over">${tr('scheduleLbl')}</span>
       <div class="row" style="align-items:baseline;gap:8px"><span class="num big">${p.total}</span><span class="t-h3">${tr('matchesWord')}</span></div>
-      <p class="t-sm ink-2">${tr('nPlayers', { n })} · ${parts.join(' + ')}. ${draft.format === 'double' ? tr('sumPerDouble', { per }) : draft.format === 'knockout' ? tr('sumPerKo', { per }) : tr('sumPer', { per })}${draft.tables > 1 ? ' ' + tr('sumTables', { n: draft.tables }) : ''}</p>`;
+      <p class="t-sm ink-2">${tr('nPlayers', { n })} · ${parts.join(' + ')}. ${draft.format === 'double' ? tr('sumPerDouble', { per }) : draft.format === 'knockout' ? tr('sumPerKo', { per }) : tr('sumPer', { per })}${draft.tables > 1 ? ' ' + tr('sumTables', { n: draft.tables }) : ''}</p>${firstRoundPreview(names, s)}`;
   }
   $('#summary').innerHTML = html;
   $('#createBtn').disabled = !!err || dupes;
   $('#createBtn').classList.toggle('off', !!err || dupes);
+}
+
+/** Who meets whom in round one, when that follows the list rather than a draw. */
+function firstRoundPreview(names, s) {
+  const bracket = L.isBracketFormat(draft.format);
+  if (s.seeding === 'random' || !(bracket || (draft.format === 'swiss' && s.seeding === 'pairs'))) return '';
+  const r = bracket ? { matches: L.makeBracket(names, { pairs: s.seeding === 'pairs' }).rounds[0], byes: [] } : L.swissRound(names);
+  const games = r.matches.filter(m => m.b !== L.BYE).map(m => `<li>${esc(m.a)} <span class="ink-3">–</span> ${esc(m.b)}</li>`);
+  const free = [...r.byes, ...r.matches.filter(m => m.b === L.BYE).map(m => m.a)].map(x => `<li>${esc(x)} <span class="ink-3">${tr('bye').toLowerCase()}</span></li>`);
+  return `<div class="preview"><span class="t-over">${tr('firstRound')}</span><ul>${games.join('')}${free.join('')}</ul></div>`;
 }
 
 function renderPlayerList(focusLast = false) {
@@ -1475,6 +1493,7 @@ const actions = {
     draft[el.dataset.field] = el.dataset.num ? +el.dataset.value : el.dataset.value;
     if (el.dataset.field === 'game') { render(); return; }
     updateSummary(true);
+    if (el.dataset.field === 'seeding' || el.dataset.field === 'format') renderPlayerList();
   },
   stepDraft: el => {
     const f = el.dataset.field;
@@ -1484,6 +1503,12 @@ const actions = {
   },
   toggleDraft: el => { draft[el.dataset.field] = !draft[el.dataset.field]; updateSummary(true); },
   addPlayer: () => { draft.names.push(''); renderPlayerList(true); },
+  movePlayer: el => {
+    const i = +el.dataset.i, n = draft.names;
+    [n[i - 1], n[i]] = [n[i], n[i - 1]];
+    renderPlayerList();
+    $(`#plist [data-act=movePlayer][data-i="${i - 1}"]`)?.focus();
+  },
   rmPlayer: el => { draft.names.splice(+el.dataset.i, 1); if (!draft.names.length) draft.names.push(''); renderPlayerList(); },
   addKnown: el => {
     const i = draft.names.findIndex(n => !n.trim());

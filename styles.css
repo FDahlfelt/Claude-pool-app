@@ -886,3 +886,8 @@ button.bk{ display:block; width:100%; text-align:left; }
   .match-main{ position:static; }
   .match-side .acts{ grid-template-columns:repeat(4, minmax(0, 1fr)); }
 }
+
+/* ---------- 25. First-round preview on the setup screen ---------- */
+.sum .preview{ margin-top:12px; padding-top:12px; box-shadow:inset 0 1px 0 rgba(255,255,255,.14); display:flex; flex-direction:column; gap:6px; }
+.sum .preview ul{ list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:4px 16px; }
+.sum .preview li{ font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
