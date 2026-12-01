@@ -181,16 +181,21 @@ export function seedOrder(size) {
 
 /**
  * Single elimination from a seed list (best first). Missing seeds become byes for the top seeds.
- * With `pairs` the list is played in order instead: 1 v 2, 3 v 4 …, and the last players get the byes.
+ * With `pairs` the list is played in order instead: 1 v 2, 3 v 4 … all in round one, and any
+ * missing places become byes in round two (an empty slot: NONE v BYE).
  */
 export function makeBracket(seeds, { bronze = false, labels = [], pairs = false } = {}) {
   let size = 2;
   while (size < seeds.length) size *= 2;
   const first = [];
   if (pairs) {
-    const real = seeds.length - size / 2; // matches needed so the next round is full
-    for (let i = 0; i < real; i++) first.push(mkMatch(seeds[2 * i], seeds[2 * i + 1]));
-    for (const s of seeds.slice(2 * real)) first.push(mkMatch(s, BYE));
+    const games = [];
+    for (let i = 0; i < seeds.length; i += 2) games.push(mkMatch(seeds[i], seeds[i + 1] ?? BYE));
+    // Each round-two match needs a real game on its first side; an empty slot only ever goes second.
+    for (let j = 0, slots = size / 4; j < slots; j++) {
+      first.push(games.shift());
+      first.push(games.length > slots - j - 1 ? games.shift() : mkMatch(NONE, BYE));
+    }
   } else {
     const order = seedOrder(size);
     for (let i = 0; i < size; i += 2) {
@@ -206,6 +211,8 @@ export function makeBracket(seeds, { bronze = false, labels = [], pairs = false 
   labels.forEach((l, i) => { if (seeds[i]) seedLabels[seeds[i]] = l; });
   const br = { rounds, bronze: bronze && semis && !semis.some(isBye) ? mkMatch(null, null) : null, labels: seedLabels };
   syncBracket(br);
+  // A bye in the semi-finals only shows once round one is filled in; then there is no bronze match.
+  if (br.bronze && semis.some(isBye)) br.bronze = null;
   return br;
 }
 
@@ -221,7 +228,8 @@ export function syncBracket(br) {
     }
   };
   for (let r = 1; r < br.rounds.length; r++) {
-    br.rounds[r].forEach((m, i) => fill(m, winnerOf(br.rounds[r - 1][2 * i]), winnerOf(br.rounds[r - 1][2 * i + 1])));
+    // An empty slot (NONE) sends nobody on, so its opponent gets a bye.
+    br.rounds[r].forEach((m, i) => { const b = winnerOf(br.rounds[r - 1][2 * i + 1]); fill(m, winnerOf(br.rounds[r - 1][2 * i]), b === NONE ? BYE : b); });
   }
   if (br.bronze && br.rounds.length >= 2) {
     const semis = br.rounds[br.rounds.length - 2];

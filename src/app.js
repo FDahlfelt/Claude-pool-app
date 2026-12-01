@@ -5,7 +5,7 @@ import { encode, decode, isTournament, summaryText } from './share.js';
 import * as Live from './live.js';
 import { renderCard } from './card.js';
 
-const VERSION = '2.5.1';
+const VERSION = '2.5.2';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pct = x => Math.round(x * 100) + '%';
@@ -509,6 +509,7 @@ function firstRoundPreview(names, s) {
     : draft.format === 'swiss' ? L.swissRound(names)
     : draft.format === 'league' ? L.roundRobin(names, { inOrder: true })[0]
     : L.groupStage(names, s.groupCount, 1, true).rounds[0];
+  r.matches = r.matches.filter(m => m.a !== L.NONE);
   const games = r.matches.filter(m => m.b !== L.BYE).map(m => `<li>${esc(m.a)} <span class="ink-3">–</span> ${esc(m.b)}</li>`);
   const free = [...r.byes, ...r.matches.filter(m => m.b === L.BYE).map(m => m.a)].map(x => `<li>${esc(x)} <span class="ink-3">${tr('bye').toLowerCase()}</span></li>`);
   return `<div class="preview"><span class="t-over">${tr('firstRound')}</span><ul>${games.join('')}${free.join('')}</ul></div>`;

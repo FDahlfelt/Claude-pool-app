@@ -402,20 +402,28 @@ test('Swiss uses as few rematches as possible when one is unavoidable', () => {
   assert.equal(again, 1);
 });
 
-test('"1 v 2" draw plays the list in pairs, byes to the last players', () => {
+test('"1 v 2" draw plays every pair in round one and suggests them in order', () => {
   const first = n => {
     const t = L.createTournament({ name: 'x', format: 'knockout', names: names(n), settings: { seeding: 'pairs' } });
-    return t.bracket.rounds[0].map(m => [L.playerName(t, m.a), m.b === L.BYE ? 'bye' : L.playerName(t, m.b)].join('-'));
+    return t.bracket.rounds[0].filter(m => m.a !== L.NONE).map(m => [L.playerName(t, m.a), m.b === L.BYE ? 'bye' : L.playerName(t, m.b)].join('-'));
   };
   assert.deepEqual(first(8), ['P1-P2', 'P3-P4', 'P5-P6', 'P7-P8']);
   assert.deepEqual(first(7), ['P1-P2', 'P3-P4', 'P5-P6', 'P7-bye']);
-  assert.deepEqual(first(6), ['P1-P2', 'P3-P4', 'P5-bye', 'P6-bye']);
-  assert.deepEqual(first(5), ['P1-P2', 'P3-bye', 'P4-bye', 'P5-bye']);
-  for (const n of [3, 5, 6, 7, 9, 12]) for (const format of ['knockout', 'double']) {
-    const t = L.createTournament({ name: 'x', format, names: names(n), settings: { seeding: 'pairs' } });
-    assert.ok(t.bracket.rounds[0].every(m => m.a !== L.BYE), `${format} ${n}: no bye v bye`);
+  assert.deepEqual(first(6), ['P1-P2', 'P3-P4', 'P5-P6']);
+  assert.deepEqual(first(5), ['P1-P2', 'P3-P4', 'P5-bye']);
+  for (const n of [3, 5, 6, 7, 9, 10, 12]) for (const format of ['knockout', 'double']) {
+    const t = L.createTournament({ name: 'x', format, names: names(n), settings: { seeding: 'pairs', bronze: true } });
+    // The app suggests round one in list order before anything else (seen live: double knockout, 6 players).
+    const order = [];
+    for (let k = 0; k < Math.floor(n / 2); k++) {
+      const m = L.upNext(t)[0];
+      order.push(`${L.playerName(t, m.a)}-${L.playerName(t, m.b)}`);
+      L.setResult(t, m, L.matchInfo(t, m.id).race, 0);
+    }
+    assert.deepEqual(order, Array.from({ length: Math.floor(n / 2) }, (_, k) => `P${2 * k + 1}-P${2 * k + 2}`), `${format} ${n}`);
     playAll(t);
     assert.equal(L.phase(t), 'done', `${format} ${n} finishes`);
+    assert.ok(L.podium(t), `${format} ${n} has a podium`);
   }
 });
 
